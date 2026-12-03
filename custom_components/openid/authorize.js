@@ -160,7 +160,7 @@ function startAndroidSsoPolling(state) {
 }
 
 function ensure_openid_button(openIdText) {
-  const candidateSelector = 'ha-list-item, mwc-list-item';
+  const candidateSelector = 'ha-list-item-button, ha-list-item, mwc-list-item';
 
   const resolveButton = () => {
     const collectCandidates = (root) => {
@@ -215,7 +215,11 @@ function ensure_openid_button(openIdText) {
     const finalButton = cleanedButton;
 
     finalButton.dataset.openidButton = '1';
-    finalButton.innerHTML = `${openIdText} <ha-icon-next slot="meta"></ha-icon-next>`;
+    if (finalButton.tagName.toLowerCase() === 'ha-list-item-button') {
+      finalButton.innerHTML = `<span slot="headline">${openIdText}</span><ha-icon-next slot="end"></ha-icon-next>`;
+    } else {
+      finalButton.innerHTML = `${openIdText} <ha-icon-next slot="meta"></ha-icon-next>`;
+    }
     finalButton.removeAttribute('onclick');
     finalButton.removeAttribute('href');
 
