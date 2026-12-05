@@ -50,8 +50,8 @@ def _read_file_content(path: Path) -> str:
 
 
 def _extract_request_ip(request: Request) -> RequestIP | None:
-    """Extract and parse the client IP from the request headers."""
-    remote_ip = request.headers.get("X-Forwarded-For", request.remote)
+    """Return the client IP as resolved by Home Assistant's forwarded middleware."""
+    remote_ip = request.remote
     if not remote_ip:
         return None
 
