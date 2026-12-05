@@ -1,29 +1,19 @@
-# Source: https://raw.githubusercontent.com/xZetsubou/hass-localtuya/refs/heads/master/.github/workflows/draft_release.yml
-
 name: Generate Draft Release
 
 on:
   push:
-    workflow_dispatch:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: read
 
-env:
-  release_commits: |
-    {"section": "breaking_changes",    "prefix": "break",    "header": "💥 Breaking Changes"}
-    {"section": "fixes",               "prefix": "fix",      "header": "🐛 Fixes"           }
-    {"section": "feats",               "prefix": "feat",     "header": "✨ Feats"           }
-    {"section": "improvements",        "prefix": "perf",     "header": "⚡ Improvements"    }
-    {"section": "refactors",           "prefix": "refactor", "header": "♻️ Refactors"       }
-    {"section": "chores",              "prefix": "chore",    "header": "🧹 Chores"          }
-    {"section": "docs",                "prefix": "doc",      "header": "📚 Docs"            }
-    {"section": "revert",              "prefix": "revert",   "header": "🌀 Reverts"         }
-    {"section": "cis",                 "prefix": "ci",       "header": "🛠️ CI"              }
-    {"section": "tests",               "prefix": "test",     "header": "✅ Tests"           }
-    {"section": "more",                "prefix": "",         "header": "➕ More"            }
+# Two pushes in quick succession must not leave two drafts behind.
+concurrency:
+  group: draft-release
+  cancel-in-progress: true
 
 jobs:
   generate-release-draft:
@@ -31,117 +21,42 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Fetch all tags and history
 
       - name: Get latest release tag
-        id: latest-release
-        run: |
-          latest_tag=$(curl --silent --fail \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-            | jq -r .tag_name)
-          echo "Latest release tag: $latest_tag"
-          echo "latest_tag=$latest_tag" >> $GITHUB_ENV
-
-      - name: Get commits from latest release to HEAD
-        run: |
-          git fetch --tags
-          git log ${{ env.latest_tag }}..HEAD --pretty=format:'%s by @%an,%ae,%cL in [`%h`](https://github.com/${{github.repository}}/commit/%H)' --reverse > commits.md
-          echo "" >> commits.md
-
-          declare -A cache_nickname;
-          while IFS= read -r line; do
-                    author_info=$(echo "$line" | grep -oP 'by @\K.*?(?= in)')
-                    commit=$(echo "$line" | grep -oP '/commit/\K[a-f0-9]+')
-                    IFS=$',' read -r name email mail_name _ <<< "$author_info"
-
-                    if [[ "$email" != *"noreply"* ]]; then
-                      if [[ -v cache_nickname[$email] ]]; then
-                        username="${cache_nickname[$email]}"
-                      else
-                        username=$(curl --silent --fail \
-                                  -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-                                  "https://api.github.com/search/commits?q=$commit" \
-                                  | jq -r '.items[0].author.login')
-                        cache_nickname[$email]=$username
-                      fi
-                      if [[ $username != null ]]; then
-                        sed -i "s#$author_info#$username#g" "commits.md"
-                        continue
-                      fi
-                    fi
-
-                    if [[ "$email" =~ (^[0-9]+)?\+?([a-zA-Z0-9]+)@ ]]; then
-                      id="${BASH_REMATCH[1]}"; mail_name="${BASH_REMATCH[2]}";
-                      username=$name && [[ -n $id ]] && username=$mail_name
-                    fi
-                    sed -i "s#$author_info#$username#g" "commits.md"
-          done < commits.md
-
-      - name: Parse commit messages and categorize
-        id: parse_commits
-        run: |
-          declare -A commits_map;
-
-          while IFS= read -r line; do
-            first_lower=$(echo "$line" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
-            scope=$(echo "$line" | cut -d' ' -f1)
-            commit_desc=$(echo "$line" | cut -d' ' -f2-)
-
-            parsed_commit="- **$scope** $commit_desc\n"
-
-            added=false
-            while read -r item; do
-              section=$(echo "$item"  | jq -r '.section')
-              prefix=$(echo "$item"   | jq -r '.prefix')
-
-              if [[ "$first_lower" == $prefix* ]]; then
-                commits_map[$section]+=$parsed_commit && added=true && break
-              fi
-            done < <(echo '${{env.release_commits}}')
-            [[ $added == false ]] && commits_map["more"]+=$parsed_commit
-
-          done < commits.md
-
-          jq -n '{}' commitsJson > tempJson && mv tempJson commitsJson
-          for key in "${!commits_map[@]}"; do
-            jq --arg key "$key" --arg value "${commits_map[$key]}" \
-              '. + {($key): $value}' commitsJson > tempJson && mv tempJson commitsJson
-          done
-
-      - name: Create Release Notes
-        id: release-notes
-        run: |
-          notes="#### 🚨 **Note**: This draft has been released in $(date +'%Y.%m.%d - %H:%M:%S')\n\n"
-
-          while read -r item; do
-            section=$(echo "$item"  | jq -r '.section') && [[ ! "$section" =~ [^[:space:]] ]] && continue
-            header=$(echo "$item"   | jq -r '.header') 
-
-            [[ ! "$section" =~ [^[:space:]] ]] && continue
-
-            section_commits=$(jq -r --arg k "$section" '.[$k]' commitsJson)
-            if [ -n "$section_commits" ] && [ "$section_commits" != null ]; then
-              notes+="### $header \n $section_commits \n"
-            fi
-
-          done < <(echo '${{env.release_commits}}')
-
-          set -f; echo -e $notes > commits.md; set +f
-
-      - name: Remove old Draft
-        id: remove_drafts
-        continue-on-error: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release delete "Draft Latest version"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Empty when there is no published release yet.
+          latest_tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          echo "Latest release tag: ${latest_tag:-none}"
+          echo "LATEST_TAG=$latest_tag" >> "$GITHUB_ENV"
 
-      - name: Create Release Draft
-        uses: softprops/action-gh-release@v1
+      - name: Write release notes and the version
+        id: notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/release_notes.py "$LATEST_TAG" release_notes.md
+
+      - name: Remove old drafts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Only drafts this workflow made: tagged with a version, or the old fixed name.
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.draft) | select((.tag_name | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) or .name == "Draft Latest version") | .id' \
+          | while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            done
+
+      - name: Create release draft
+        uses: softprops/action-gh-release@v2
         with:
-          name: 'Draft Latest version'
-          tag_name: 'Draft Latest version'
-          body_path: commits.md
+          # Publishing the draft creates this tag, which HACS offers as the update.
+          name: ${{ steps.notes.outputs.version }}
+          tag_name: ${{ steps.notes.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          body_path: release_notes.md
           draft: true
